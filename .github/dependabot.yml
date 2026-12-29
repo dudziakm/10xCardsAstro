@@ -1,0 +1,17 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    # Security updates only. Raise the limit to get routine updates as well.
+    open-pull-requests-limit: 0
+    # Applies to routine updates. Security updates have no waiting period.
+    cooldown:
+      default-days: 7
+    groups:
+      # Majors stay outside the group, so one of them cannot hold back the other fixes.
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
