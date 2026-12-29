@@ -3,6 +3,8 @@ name: merge-dependabot
 # Merges the Dependabot pull requests that need no person. All of this must hold:
 # - every check is green, and the required one is among them;
 # - only package.json and package-lock.json change, and only versions change there;
+# - these files are still the same on the default branch as when the checks ran, because
+#   a merge made with this token does not start the checks again;
 # - no direct dependency takes a major step or goes down;
 # - the last commit is at least 3 days old. Dependabot security updates have no
 #   release age limit, and this wait stands in for it.
@@ -51,6 +53,10 @@ jobs:
           MIN_AGE = timedelta(days=float(os.environ["MIN_AGE_DAYS"]))
           BOT = "dependabot[bot]"
           SECTIONS = ("dependencies", "devDependencies", "optionalDependencies")
+          MANIFESTS = ("package.json", "package-lock.json")
+          FINE = ("success", "neutral", "skipped")
+          PLAIN = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+          RAW = ("-H", "Accept: application/vnd.github.raw+json")
 
 
           def gh(path, *args):
@@ -66,11 +72,14 @@ jobs:
 
 
           def read(path, ref):
-              return api(f"contents/{path}?ref={ref}", "-H", "Accept: application/vnd.github.raw+json")
+              return api(f"contents/{path}?ref={ref}", *RAW)
 
 
           def without_ranges(manifest):
-              return {key: sorted(value) if key in SECTIONS else value for key, value in manifest.items()}
+              return {
+                  key: sorted(value) if key in SECTIONS else value
+                  for key, value in manifest.items()
+              }
 
 
           def direct_versions(lock):
@@ -86,7 +95,7 @@ jobs:
 
 
           def needs_person(old, new):
-              versions = [re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version or "") for version in (old, new)]
+              versions = [PLAIN.fullmatch(version or "") for version in (old, new)]
               if not all(versions):
                   return True
               old, new = (tuple(map(int, version.groups())) for version in versions)
@@ -96,25 +105,28 @@ jobs:
           def check_problem(sha):
               runs = api(f"commits/{sha}/check-runs?per_page=100")["check_runs"]
               status = api(f"commits/{sha}/status")
-              waiting = [run["name"] for run in runs if run["conclusion"] not in ("success", "neutral", "skipped")]
+              waiting = [run["name"] for run in runs if run["conclusion"] not in FINE]
               if status["total_count"] and status["state"] != "success":
                   waiting.append(f"commit status {status['state']}")
               if waiting:
                   return "not green: " + ", ".join(waiting)
-              if not any(run["name"].startswith(REQUIRED) and run["conclusion"] == "success" for run in runs):
+              if REQUIRED not in [run["name"] for run in runs if run["conclusion"] == "success"]:
                   return f"no green {REQUIRED} check"
               return None
 
 
           def diff_problem(pull, sha):
+              branch = pull["base"]["ref"]
               diff = api(f"compare/{pull['base']['sha']}...{sha}")
               base = diff["merge_base_commit"]["sha"]
               for file in diff["files"]:
                   path = file["filename"]
                   name = path.split("/")[-1]
-                  if file["status"] != "modified" or name not in ("package.json", "package-lock.json"):
+                  if file["status"] != "modified" or name not in MANIFESTS:
                       return f"changes {path}"
                   old, new = read(path, base), read(path, sha)
+                  if read(path, branch) != old:
+                      return f"{path} changed on {branch} after the checks ran"
                   if name == "package.json":
                       if without_ranges(old) != without_ranges(new):
                           return f"changes more than versions in {path}"
@@ -141,9 +153,11 @@ jobs:
 
 
           def merge(pull):
-              arguments = ("-X", "PUT", "-f", f"sha={pull['head']['sha']}", "-f", "merge_method=squash")
-              result = gh(f"pulls/{pull['number']}/merge", *arguments)
-              return f"GitHub refused the merge: {result.stderr.strip()}" if result.returncode else None
+              fields = ("-f", f"sha={pull['head']['sha']}", "-f", "merge_method=squash")
+              result = gh(f"pulls/{pull['number']}/merge", "-X", "PUT", *fields)
+              if result.returncode:
+                  return f"GitHub refused the merge: {result.stderr.strip()}"
+              return None
 
 
           report = []
@@ -152,7 +166,8 @@ jobs:
               if pull["user"]["login"] != BOT or not same_repository:
                   continue
               reason = reason_to_wait(pull) or merge(pull)
-              report.append(f"- #{pull['number']} {'waits, ' + reason if reason else 'merged'}: {pull['title']}")
+              outcome = f"waits, {reason}" if reason else "merged"
+              report.append(f"- #{pull['number']} {outcome}: {pull['title']}")
 
           text = "\n".join(report) or "No open Dependabot pull requests."
           print(text)
