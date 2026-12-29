@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "mkdir -p placeholder && echo 'This project is not hosted.' > placeholder/index.html",
+  "outputDirectory": "placeholder"
+}
