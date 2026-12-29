@@ -6,9 +6,8 @@ on:
   pull_request:
     branches: [master, main]
 
-# Least privilege by default. Four of the five jobs previously declared no
-# permissions at all and inherited the repository default while receiving
-# Supabase, OpenRouter, OpenAI and application login secrets on a public repo.
+# Least privilege by default. Only the E2E job receives secrets, no job uploads
+# files, and install scripts stay off.
 permissions:
   contents: read
 
@@ -22,6 +21,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -30,7 +31,7 @@ jobs:
           cache: "npm"
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Run scheduler and direct service tests
         run: npm run test:run -- src/lib/services/review-scheduler.test.ts src/lib/services/learning.service.test.ts
@@ -42,6 +43,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -50,7 +53,7 @@ jobs:
           cache: "npm"
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Run linting
         run: npm run lint
@@ -67,11 +70,6 @@ jobs:
             src/lib/services/review-scheduler.test.ts \
             "src/lib/services/learning.service.test.ts" \
             --testNamePattern="^((?!getNextCard).)*$"
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 
   # E2E Tests - These run after build and don't block the pipeline
   e2e-tests:
@@ -81,11 +79,15 @@ jobs:
     # job to the previous LTS image until Playwright publishes 26.04 support.
     runs-on: ubuntu-24.04
     needs: build # Wait for build to complete first
+    # Dependabot runs get no secrets, so these tests cannot log in there.
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     continue-on-error: true # Don't fail the workflow if E2E tests fail
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -94,7 +96,7 @@ jobs:
           cache: "npm"
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Install Playwright Dependencies
         run: sudo npx playwright install-deps
@@ -108,7 +110,6 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 
       - name: Run E2E tests
         run: npm run test:e2e
@@ -117,21 +118,10 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           APP_LOGIN_MAIN: ${{ secrets.APP_LOGIN_MAIN }}
           APP_PASSWORD_MAIN: ${{ secrets.APP_PASSWORD_MAIN }}
           APP_LOGIN_EXTRA: ${{ secrets.APP_LOGIN_EXTRA }}
           APP_PASSWORD_EXTRA: ${{ secrets.APP_PASSWORD_EXTRA }}
-
-      - name: Upload E2E test results
-        uses: actions/upload-artifact@v4
-        if: always() # Upload results even if tests failed
-        with:
-          name: e2e-test-results
-          path: |
-            playwright-report/
-            test-results/
-          retention-days: 7
 
   build:
     runs-on: ubuntu-latest
@@ -140,6 +130,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -148,23 +140,12 @@ jobs:
           cache: "npm"
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Build application
         run: npm run build
         env:
           NODE_ENV: production
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-files
-          path: dist/
-          retention-days: 1
 
   security:
     runs-on: ubuntu-latest
@@ -172,6 +153,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -180,7 +163,7 @@ jobs:
           cache: "npm"
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Run smart security audit
         run: npm run security:check
